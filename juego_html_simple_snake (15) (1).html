@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>SkyBlox AAA+ Zombies</title>
+<style>
+body{margin:0;overflow:hidden;background:black}
+#crosshair{position:fixed;top:50%;left:50%;width:10px;height:10px;margin:-5px;background:white}
+#hud{position:fixed;top:10px;left:10px;color:white;font-family:Arial}
+#invbar{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:5px}
+.slot{width:40px;height:40px;border:2px solid white;text-align:center;line-height:40px;color:white}
+.active{border-color:yellow}
+</style>
+</head>
+<body>
+<div id="crosshair"></div>
+<div id="hud">❤️ <span id="hp">100</span></div>
+<div id="invbar"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script>
+// escena
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87CEEB);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+const renderer=new THREE.WebGLRenderer();
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// luz
+const light=new THREE.DirectionalLight(0xffffff,1);
+light.position.set(10,20,10);
+scene.add(light);
+
+// materiales
+const geo=new THREE.BoxGeometry(1,1,1);
+const mats={
+ grass:new THREE.MeshStandardMaterial({color:0x4caf50}),
+ dirt:new THREE.MeshStandardMaterial({color:0x8B4513}),
+ stone:new THREE.MeshStandardMaterial({color:0x888888}),
+ zombie:new THREE.MeshStandardMaterial({color:0x2ecc71})
+};
+
+let blocks=[];
+let inventory=[0,0,0,0,0,0,0,0,0];
+let selected=0;
+let hp=100;
+
+// UI
+function updateUI(){
+ const bar=document.getElementById('invbar');
+ bar.innerHTML='';
+ inventory.forEach((v,i)=>{
+  const d=document.createElement('div');
+  d.className='slot'+(i===selected?' active':'');
+  d.innerText=v;
+  bar.appendChild(d);
+ });
+}
+updateUI();
+
+// guardar / cargar
+function saveGame(){
+ localStorage.setItem('skyblox_save',JSON.stringify({hp,inventory,blocks:blocks.map(b=>({x:b.position.x,y:b.position.y,z:b.position.z,type:b.userData.type}))}));
+}
+function loadGame(){
+ const data=JSON.parse(localStorage.getItem('skyblox_save')||'null');
+ if(data){
+  hp=data.hp; inventory=data.inventory;
+  data.blocks.forEach(b=>createBlock(b.x,b.y,b.z,b.type));
+ }
+}
+
+function createBlock(x,y,z,type='grass'){
+ const m=new THREE.Mesh(geo,mats[type]);
+ m.userData.type=type;
+ m.position.set(x,y,z);
+ scene.add(m);
+ blocks.push(m);
+}
+
+// mundo
+function gen(cx,cz){
+ for(let x=cx-10;x<=cx+10;x++){
+  for(let z=cz-10;z<=cz+10;z++){
+   if(!blocks.some(b=>b.position.x===x&&b.position.z===z)){
+    let h=Math.floor(Math.random()*2);
+    for(let y=0;y<=h;y++) createBlock(x,y,z,y===h?'grass':'dirt');
+   }
+  }
+ }
+}
+
+camera.position.set(0,3,5);
+
+// mouse
+const canvas=renderer.domElement;
+canvas.onclick=()=>canvas.requestPointerLock();
+let pitch=0,yaw=0;
+document.onmousemove=e=>{
+ if(document.pointerLockElement===canvas){
+  yaw-=e.movementX*0.002;
+  pitch-=e.movementY*0.002;
+  pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch));
+  camera.rotation.set(pitch,yaw,0);
+ }
+};
+
+// teclado
+let keys={};
+document.onkeydown=e=>{
+ keys[e.key]=true;
+ if(e.key>='1'&&e.key<='9'){selected=parseInt(e.key)-1;updateUI();}
+};
+document.onkeyup=e=>keys[e.key]=false;
+
+let vy=0,onGround=false;
+function coll(x,y,z){
+ return blocks.some(b=>Math.abs(b.position.x-x)<0.8&&Math.abs(b.position.y-y)<1&&Math.abs(b.position.z-z)<0.8);
+}
+
+function move(){
+ let s=0.15,nx=camera.position.x,nz=camera.position.z;
+ if(keys['w']){nx-=Math.sin(yaw)*s;nz-=Math.cos(yaw)*s}
+ if(keys['s']){nx+=Math.sin(yaw)*s;nz+=Math.cos(yaw)*s}
+ if(keys['a']){nx-=Math.cos(yaw)*s;nz+=Math.sin(yaw)*s}
+ if(keys['d']){nx+=Math.cos(yaw)*s;nz-=Math.sin(yaw)*s}
+ if(!coll(nx,camera.position.y,nz)){camera.position.x=nx;camera.position.z=nz}
+ if(keys[' ']&&onGround)vy=0.28;
+}
+
+function gravity(){
+ vy-=0.01;
+ let ny=camera.position.y+vy;
+ if(!coll(camera.position.x,ny-1,camera.position.z)){
+  camera.position.y=ny;onGround=false;
+ }else{vy=0;onGround=true}
+ if(camera.position.y<-40){alert('💀');location.reload()}
+}
+
+// zombies
+let mobs=[];
+function spawnZombie(x,z){
+ const zmb=new THREE.Mesh(geo,mats.zombie);
+ zmb.position.set(x,1,z);
+ scene.add(zmb);
+ mobs.push(zmb);
+}
+setInterval(()=>spawnZombie(camera.position.x+Math.random()*20-10,camera.position.z+Math.random()*20-10),4000);
+
+function updateMobs(){
+ mobs.forEach(m=>{
+  let dx=camera.position.x-m.position.x;
+  let dz=camera.position.z-m.position.z;
+  let d=Math.sqrt(dx*dx+dz*dz);
+  if(d<15){m.position.x+=dx/d*0.04;m.position.z+=dz/d*0.04}
+  if(d<1.5){hp-=0.5;document.getElementById('hp').innerText=Math.floor(hp);if(hp<=0){alert('💀 muerto');location.reload()}}
+ });
+}
+
+// raycast + combate
+window.addEventListener('mousedown',e=>{
+ const ray=new THREE.Raycaster();
+ ray.setFromCamera(new THREE.Vector2(0,0),camera);
+
+ const mobHits=ray.intersectObjects(mobs);
+ if(e.button===1 && mobHits.length){
+  const mob=mobHits[0].object;
+  scene.remove(mob);
+  mobs.splice(mobs.indexOf(mob),1);
+ }
+
+ const hits=ray.intersectObjects(blocks);
+ if(hits.length){
+  const h=hits[0];
+  if(e.button===0){scene.remove(h.object);blocks.splice(blocks.indexOf(h.object),1);inventory[selected]++}
+  if(e.button===2 && inventory[selected]>0){
+    let p=h.object.position.clone().add(h.face.normal);
+    createBlock(Math.round(p.x),Math.round(p.y),Math.round(p.z),'dirt');
+    inventory[selected]--;
+  }
+ }
+ updateUI();
+ saveGame();
+});
+window.oncontextmenu=e=>e.preventDefault();
+
+// día/noche
+let t=0;
+function dayNight(){
+ t+=0.002;
+ let v=(Math.sin(t)+1)/2;
+ light.intensity=0.2+v;
+ scene.background=new THREE.Color().lerpColors(new THREE.Color(0x0b0f2a),new THREE.Color(0x87CEEB),v);
+}
+
+loadGame();
+
+function animate(){
+ requestAnimationFrame(animate);
+ gen(Math.round(camera.position.x),Math.round(camera.position.z));
+ move();gravity();updateMobs();dayNight();
+ renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
